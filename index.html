@@ -141,19 +141,20 @@
           <div class="brand-sub">Учёт тары &amp; приёмка • Айтида</div>
         </div>
       </div>
-      <span class="pill">ТСД v2</span>
+      <span class="pill">ТСД v3</span>
     </header>
 
     <section id="screenHome" class="screen active">
       <div class="card hero">
         <div class="tag">Перекрёсток • Мобильный ТСД</div>
         <h1>Приёмка товара</h1>
-        <p class="sub">Быстрый сканер 1D и DataMatrix для iPhone 12 Pro, кэш наименований и выгрузка CSV (Штрихкод;Название) для Айтиды.</p>
+        <p class="sub">Сканирование 1D и DataMatrix для iPhone 12 Pro, кэш наименований и выгрузка XLS (XML-таблица) под фильтр Айтиды.</p>
         <button class="btn-hero" onclick="openScreen('receive')">Приёмка товара</button>
         <button onclick="openScreen('list')">Список принятого (<span id="homeCount">0</span>)</button>
       </div>
       <div class="card row wrap" style="justify-content:space-between;">
-        <button class="btn-neon" style="flex:1" onclick="exportCSV()">Выгрузить CSV для Айтиды</button>
+        <button class="btn-neon" style="flex:1" onclick="exportXLS()">Выгрузить XLS для Айтиды</button>
+        <button onclick="exportCSV()">CSV</button>
         <button class="btn-danger" onclick="clearItems()">Очистить</button>
       </div>
     </section>
@@ -217,7 +218,7 @@
       <div class="card topbar">
         <button class="btn-ghost" onclick="openScreen('home')">← Меню</button>
         <div class="topbar-title">Принято (<span id="listCount">0</span>)</div>
-        <button class="btn-neon" onclick="exportCSV()">CSV</button>
+        <button class="btn-neon" onclick="exportXLS()">XLS</button>
       </div>
       <div class="card">
         <div id="itemsList" class="list"></div>
@@ -232,7 +233,7 @@
   <canvas id="workCanvas" style="display:none"></canvas>
 
   <script>
-    const STORAGE_KEY = 'perekrestok_aitida_priemka_v2';
+    const STORAGE_KEY = 'perekrestok_aitida_priemka_v3';
     const CACHE_KEY = 'perekrestok_open_db_cache_v1';
 
     let items = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
@@ -456,19 +457,73 @@
       renderList();
     }
 
-    function exportCSV() {
-      if (!items.length) return alert('Список пуст.');
-      const csvCell = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
-      const lines = ['Штрихкод;Название', ...items.map(it => `${csvCell(it.barcode)};${csvCell(it.title)}`)];
-      const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    function xmlEsc(v) {
+      return String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function downloadBlob(blob, filename) {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `perekrestok_aitida_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function exportXLS() {
+      if (!items.length) return alert('Список пуст.');
+      const rowsXml = items.map((it, i) => `
+        <Row>
+          <Cell><Data ss:Type="Number">${i + 1}</Data></Cell>
+          <Cell><Data ss:Type="String">${xmlEsc(it.barcode)}</Data></Cell>
+          <Cell><Data ss:Type="String">${xmlEsc(it.title)}</Data></Cell>
+          <Cell><Data ss:Type="Number">${Number(it.qty) || 1}</Data></Cell>
+          <Cell><Data ss:Type="String">${xmlEsc(it.unit || 'шт')}</Data></Cell>
+        </Row>`).join('');
+
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+  <Worksheet ss:Name="Приемка">
+    <Table>
+      <Row>
+        <Cell><Data ss:Type="String">№</Data></Cell>
+        <Cell><Data ss:Type="String">Штрихкод</Data></Cell>
+        <Cell><Data ss:Type="String">Название</Data></Cell>
+        <Cell><Data ss:Type="String">Кол-во</Data></Cell>
+        <Cell><Data ss:Type="String">Ед.</Data></Cell>
+      </Row>
+      ${rowsXml}
+    </Table>
+  </Worksheet>
+</Workbook>`;
+
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadBlob(
+        new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8;' }),
+        `perekrestok_aitida_${stamp}.xls`
+      );
+    }
+
+    function exportCSV() {
+      if (!items.length) return alert('Список пуст.');
+      const csvCell = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
+      const lines = [
+        'Штрихкод;Название;Кол-во;Ед.',
+        ...items.map(it => `${csvCell(it.barcode)};${csvCell(it.title)};${csvCell(it.qty)};${csvCell(it.unit)}`)
+      ];
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadBlob(
+        new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' }),
+        `perekrestok_aitida_${stamp}.csv`
+      );
     }
 
     function escapeHtml(s) {
